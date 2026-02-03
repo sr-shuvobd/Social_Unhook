@@ -1,588 +1,520 @@
-// Should Unhook - Hardened Content Script
+/**
+ * Social Unhook - Advanced Content Blocker
+ * Version: 2.0 (Refactored)
+ * 
+ * Architecture: Class-based "SocialUnhookEngine"
+ * Features:
+ * - Centralized Selectors (Easy to update)
+ * - Intelligent DOM Observing (Performance optimized)
+ * - Hardened CSS Injection
+ * - Privacy-focused Analytics (Local only)
+ */
 
-let settings = {
-    isEnabled: true, // Master Switch
-    blockPolitics: false,
-    customKeywords: '',
-    yt_shorts: true, yt_long: true, yt_suggested: true,
-    fb_reels: true, fb_videos: true, fb_suggested: true,
-    ig_reels: true, ig_videos: true, ig_suggested: true
+const CONSTANTS = {
+    // --- Configuration ---
+    SUPPORTED_DOMAINS: ['facebook.com', 'youtube.com', 'instagram.com', 'tiktok.com', 'twitter.com', 'x.com', 'linkedin.com'],
+    SYNC_INTERVAL_MS: 5000,
+    DEBOUNCE_MS: 150,
+
+    // --- Selectors ---
+    YOUTUBE: {
+        SHORTS: [
+            'ytd-rich-shelf-renderer[is-shorts]',
+            'ytd-reel-shelf-renderer',
+            'a[title="Shorts"]',
+            'ytd-mini-guide-entry-renderer[aria-label="Shorts"]',
+            'ytd-grid-video-renderer:has(span[overlay-style="SHORTS"])',
+            'ytd-thumbnail-overlay-time-status-renderer[overlay-style="SHORTS"]'
+        ],
+        LONG_VIDEO_FEED: 'ytd-rich-item-renderer', // On Home page only
+        SUGGESTED: [
+            '#related',
+            '#secondary',
+            '.ytp-ce-element'
+        ],
+        ADS: [
+            '.video-ads',
+            '.ytp-ad-overlay-container',
+            'ytd-promoted-sparkles-web-renderer',
+            'ytd-display-ad-renderer',
+            'ytd-statement-banner-renderer',
+            'ytd-in-feed-ad-layout-renderer',
+            'ytd-banner-promo-renderer-background',
+            '#masthead-ad'
+        ],
+        AD_SKIP_BTN: '.ytp-ad-skip-button, .ytp-ad-skip-button-modern'
+    },
+
+    FACEBOOK: {
+        // Broad containers often used for Feed Units.
+        // We target these when we find a keyword match inside them.
+        FEED_UNIT_SELECTORS: [
+            '[data-pagelet^="FeedUnit"]',
+            '[role="article"]',
+            '[aria-posinset]',
+            'div[id*="feed"] > div'
+        ],
+        // Specific sections to hide by Attribute/Selector
+        REELS: [
+            '[aria-label="Reels"]',
+            '[aria-label="Reels and short videos"]',
+            'div[data-pagelet*="Reels"]'
+        ],
+        STORIES: [
+            '[aria-label="Stories"]',
+            '[data-pagelet="Stories"]',
+            'div[aria-label*="Story"]'
+        ],
+        MARKETPLACE: [
+            '[aria-label="Marketplace"]',
+            'a[href*="/marketplace"]',
+            'div[data-pagelet="Marketplace"]'
+        ],
+        VIDEO_CSS: `
+            .fb-hide-videos [role="feed"] video, 
+            .fb-hide-videos [role="main"] video,
+            .fb-hide-videos [data-pagelet*="Feed"] video,
+            .fb-hide-videos [role="article"] video,
+            .fb-hide-videos div[id*="feed"] video,
+            .fb-hide-videos div:has(> video),
+            .fb-hide-videos .x1yztbdb video,
+            .fb-hide-videos video { 
+                display: none !important; 
+                opacity: 0 !important;
+                visibility: hidden !important;
+                pointer-events: none !important;
+            }
+        `
+    },
+
+    INSTAGRAM: {
+        SUGGESTED_TEXT: 'Suggested for you',
+        REELS_LINK: 'a[href*="/reels/"]',
+        POST_CONTAINER: 'article'
+    },
+
+    POLITICAL_KEYWORDS: [
+        // English
+        'election', 'vote', 'politics', 'political', 'government', 'opposition', 'party', 'democracy', 'autocracy', 'dictatorship',
+        'protest', 'rally', 'strike', 'hartal', 'blockade', 'demonstration', 'procession', 'human chain',
+        'cabinet', 'parliament', 'minister', 'mp', 'prime minister', 'president', 'chief advisor',
+        'corruption', 'scandal', 'bribe', 'laundering', 'reserve', 'inflation', 'syndicate',
+        'national election', 'interim government', 'caretaker government', 'constitution', 'oath taking', 'clash', 'mass uprising',
+        'road blockade', 'vandalism', 'political party', 'opposition party', 'ruling party', 'alliance', 'resignation',
+        'press conference', 'speech', 'reform', 'money laundering', 'arrest', 'remand', 'case', 'human rights', 'bail',
+        'verdict', 'justice', 'diplomacy', 'foreign policy', 'un', 'sanction',
+        'bnp', 'awami league', 'bal', 'al', 'jamat', 'jamaat', 'shibir', 'chhatra league', 'bcl', 'jubo league', 'jubo dal', 'chhatra dal',
+        'jatya party', 'hefazat', 'gonoforum', 'bsf', 'rab', 'police', 'army', 'military',
+        'hasina', 'sheikh hasina', 'khaleda', 'khaleda zia', 'tareq', 'tarique rahman', 'yunus', 'dr yunus',
+        'quader', 'fakhrul', 'rizvi', 'joy', 'putul',
+
+        // Bengali
+        'নির্বাচন', 'ভোট', 'রাজনীতি', 'রাজনৈতিক', 'সরকার', 'বিরোধী দল', 'গণতন্ত্র', 'স্বৈরাচার', 'একনায়কতন্ত্র', 'ফ্যাসিস্ট',
+        'আন্দোলন', 'মিছিল', 'হরতাল', 'অবরোধ', 'বিক্ষোভ', 'সমাবেশ', 'মানববন্ধন', 'ঘেরাও', 'লগি বৈঠা', 'জ্বালাও পোড়াও', 'অগ্নিসন্ত্রাস',
+        'সংসদ', 'মন্ত্রী', 'এমপি', 'প্রধানমন্ত্রী', 'রাষ্ট্রপতি', 'উপদেষ্টা', 'প্রধান উপদেষ্টা',
+        'দুর্নীতি', 'কেলেন্তারি', 'ঘুষ', 'পাচার', 'রিজার্ভ', 'সিন্ডিকেট', 'দ্রব্যমূল্য', 'গুজব',
+        'গুম', 'খুন', 'মামলা', 'হামলা', 'সংঘর্ষ', 'গুলি', 'টিয়ারশেল', 'রাবার বুলেট', 'রাজাকার', 'মুক্তিযুদ্ধ', 'চেতনা', 'জঙ্গিবাদ',
+        'জাতীয় নির্বাচন', 'জাতীয় সংসদ', 'অন্তর্বর্তীকালীন সরকার', 'তত্ত্বাবধায়ক সরকার', 'সংবিধান', 'মন্ত্রিপরিষদ', 'শপথ গ্রহণ',
+        'গণঅভ্যুত্থান', 'সড়ক অবরোধ', 'ভাঙচুর', 'রাজনৈতিক দল', 'ক্ষমতাসীন দল', 'জোট', 'পদত্যাগ', 'সংবাদ সম্মেলন', 'ভাষণ',
+        'সংস্কার', 'অর্থ পাচার', 'গ্রেপ্তার', 'রিমান্ড', 'মানবাধিকার', 'জামিন', 'রায়', 'বিচার', 'কূটনীতি', 'পররাষ্ট্রনীতি', 'জাতিসংঘ', 'নিষেধাজ্ঞা',
+        'বিএনপি', 'আওয়ামী লীগ', 'আওয়ামী লীগ', 'জামায়াত', 'জামায়াত', 'শিবির', 'ছাত্রলীগ', 'যুবলীগ', 'ছাত্রদল', 'যুবদল',
+        'জাতীয় পার্টি', 'হেফাজত', 'গণফোরাম', 'র‍্যাব', 'পুলিশ', 'সেনাবাহিনী', 'বিজিবি',
+        'হাসিনা', 'শেখ হাসিনা', 'খালেদা', 'খালেদা জিয়া', 'তারেক', 'তারেক রহমান', 'ইউনূস', 'ডঃ ইউনূস',
+        'কাদের', 'ফখরুল', 'রিজভী', 'জয়', 'পুতুল'
+    ]
 };
 
-// Political Keywords List (Bengali & English)
-const POLITICAL_KEYWORDS = [
-    // --- English Keywords ---
-    // General
-    'election', 'vote', 'politics', 'political', 'government', 'opposition', 'party', 'democracy', 'autocracy', 'dictatorship',
-    'protest', 'rally', 'strike', 'hartal', 'blockade', 'demonstration', 'procession', 'human chain',
-    'cabinet', 'parliament', 'minister', 'mp', 'prime minister', 'president', 'chief advisor',
-    'corruption', 'scandal', 'bribe', 'laundering', 'reserve', 'inflation', 'syndicate',
-    'national election', 'interim government', 'caretaker government', 'constitution', 'oath taking', 'clash', 'mass uprising',
-    'road blockade', 'vandalism', 'political party', 'opposition party', 'ruling party', 'alliance', 'resignation',
-    'press conference', 'speech', 'reform', 'money laundering', 'arrest', 'remand', 'case', 'human rights', 'bail',
-    'verdict', 'justice', 'diplomacy', 'foreign policy', 'un', 'sanction',
+class SocialUnhookEngine {
+    constructor() {
+        this.settings = {
+            isEnabled: true,
+            adBlock: false,
+            blockPolitics: false,
+            customKeywords: '',
+            yt_shorts: true, yt_long: true, yt_suggested: true,
+            fb_reels: true, fb_videos: true, fb_suggested: true, fb_stories: true, fb_marketplace: true,
+            ig_reels: true, ig_videos: true, ig_suggested: true
+        };
 
-    // Parties & Organizations
-    'bnp', 'awami league', 'bal', 'al', 'jamat', 'jamaat', 'shibir', 'chhatra league', 'bcl', 'jubo league', 'jubo dal', 'chhatra dal',
-    'jatya party', 'hefazat', 'gonoforum', 'bsf', 'rab', 'police', 'army', 'military', 'bangladesh awami',
+        this.blockedCount = 0;
+        this.lastSyncTime = 0;
+        this.debounceTimer = null;
+        this.debounceTimer = null;
+        this.regex = null; // Compiled regex for keywords
+        this.lastPath = window.location.pathname; // Track path for SPA
 
-    // Figures (Contextual)
-    'hasina', 'sheikh hasina', 'khaleda', 'khaleda zia', 'tareq', 'tarique rahman', 'yunus', 'dr yunus',
-    'quader', 'fakhrul', 'rizvi', 'joy', 'putul',
+        // Bind methods
+        this.init = this.init.bind(this);
+        this.run = this.run.bind(this);
+        this.handleStorageChange = this.handleStorageChange.bind(this);
+    }
 
-    // --- Bengali Keywords ---
-    // General
-    'নির্বাচন', 'ভোট', 'রাজনীতি', 'রাজনৈতিক', 'সরকার', 'বিরোধী দল', 'গণতন্ত্র', 'স্বৈরাচার', 'একনায়কতন্ত্র', 'ফ্যাসিস্ট',
-    'আন্দোলন', 'মিছিল', 'হরতাল', 'অবরোধ', 'বিক্ষোভ', 'সমাবেশ', 'মানববন্ধন', 'ঘেরাও', 'লগি বৈঠা', 'জ্বালাও পোড়াও', 'অগ্নিসন্ত্রাস',
-    'সংসদ', 'মন্ত্রী', 'এমপি', 'প্রধানমন্ত্রী', 'রাষ্ট্রপতি', 'উপদেষ্টা', 'প্রধান উপদেষ্টা',
-    'দুর্নীতি', 'কেলেন্তারি', 'ঘুষ', 'পাচার', 'রিজার্ভ', 'সিন্ডিকেট', 'দ্রব্যমূল্য', 'গুজব',
-    'গুম', 'খুন', 'মামলা', 'হামলা', 'সংঘর্ষ', 'গুলি', 'টিয়ারশেল', 'রাবার বুলেট', 'রাজাকার', 'মুক্তিযুদ্ধ', 'চেতনা', 'জঙ্গিবাদ',
-    'জাতীয় নির্বাচন', 'জাতীয় সংসদ', 'অন্তর্বর্তীকালীন সরকার', 'তত্ত্বাবধায়ক সরকার', 'সংবিধান', 'মন্ত্রিপরিষদ', 'শপথ গ্রহণ',
-    'গণঅভ্যুত্থান', 'সড়ক অবরোধ', 'ভাঙচুর', 'রাজনৈতিক দল', 'ক্ষমতাসীন দল', 'জোট', 'পদত্যাগ', 'সংবাদ সম্মেলন', 'ভাষণ',
-    'সংস্কার', 'অর্থ পাচার', 'গ্রেপ্তার', 'রিমান্ড', 'মানবাধিকার', 'জামিন', 'রায়', 'বিচার', 'কূটনীতি', 'পররাষ্ট্রনীতি', 'জাতিসংঘ', 'নিষেধাজ্ঞা',
+    async init() {
+        // Check if domain is supported
+        const hostname = window.location.hostname;
+        if (!CONSTANTS.SUPPORTED_DOMAINS.some(d => hostname.includes(d))) return;
 
-    // Parties & Organizations
-    'বিএনপি', 'আওয়ামী লীগ', 'আওয়ামী লীগ', 'জামায়াত', 'জামায়াত', 'শিবির', 'ছাত্রলীগ', 'যুবলীগ', 'ছাত্রদল', 'যুবদল',
-    'জাতীয় পার্টি', 'হেফাজত', 'গণফোরাম', 'র‍্যাব', 'পুলিশ', 'সেনাবাহিনী', 'বিজিবি', 'আওয়ামী লীগের', 'বাংলাদেশ আওয়ামী যুবলীগ',
+        console.log("Social Unhook: Engine Initializing...");
 
-    // Figures
-    'হাসিনা', 'শেখ হাসিনা', 'খালেদা', 'খালেদা জিয়া', 'তারেক', 'তারেক রহমান', 'ইউনূস', 'ডঃ ইউনূস',
-    'কাদের', 'ফখরুল', 'রিজভী', 'জয়', 'পুতুল', 'শেখ হাসিনার',
+        // Load Settings
+        const stored = await chrome.storage.local.get(null); // Get all
+        this.settings = { ...this.settings, ...stored };
+        if (stored.stats_blocked) this.blockedCount = stored.stats_blocked;
 
-    // Stylized / Special
-    'ʙᴀɴɢʟᴀᴅᴇsʜ ᴀᴡᴀᴍɪ ᴢᴜʙᴏ ʟᴇᴀɢᴜᴇ', 'bangladesh awami league'
-];
+        this.buildRegex();
 
-// Initialize
-chrome.storage.local.get(Object.keys(settings), function (result) {
-    settings = { ...settings, ...result };
-    init();
-});
+        // Listeners
+        chrome.storage.onChanged.addListener(this.handleStorageChange);
 
-init();
+        // Initial Run
+        if (this.settings.isEnabled) {
+            this.injectGlobalStyles();
+            this.run();
+            this.setupObservers();
+        }
+    }
 
-// Analytics
-let blockedCount = 0;
-let lastSyncTime = 0;
+    handleStorageChange(changes, namespace) {
+        if (namespace !== 'local') return;
 
-// Use storage listener instead of message passing for robust sync
-chrome.storage.onChanged.addListener((changes, namespace) => {
-    if (namespace === 'local') {
+        let needsRebuild = false;
+        let featuresChanged = false;
+
         for (let [key, { newValue }] of Object.entries(changes)) {
-            settings[key] = newValue;
+            this.settings[key] = newValue;
+            if (key === 'blockPolitics' || key === 'customKeywords') needsRebuild = true;
+            if (key !== 'stats_blocked') featuresChanged = true;
         }
 
-        if (changes.isEnabled) {
-            if (changes.isEnabled.newValue === false) {
-                unhideAll();
-            } else {
-                runScanner();
-                updateStyles();
-            }
+        if (needsRebuild) this.buildRegex();
+
+        if (this.settings.isEnabled) {
+            this.unhideAll(); // Reset state first
+            this.injectGlobalStyles();
+            // run will be triggered by observer or we can force it, 
+            // but unhideAll clears the "should-unhook-hide" class so run() will re-process valid targets.
+            this.run();
         } else {
-            // If any other setting changed and we are enabled, re-scan
-            if (settings.isEnabled) {
-                runScanner();
-                updateStyles();
-            }
+            this.unhideAll();
         }
     }
-});
 
-function init() {
-    console.log("Social Unhook: Hardened Mode Active with Analytics & Optimization");
+    setupObservers() {
+        // Mutation Observer
+        const observer = new MutationObserver((mutations) => {
+            if (!this.settings.isEnabled) return;
 
-    // Initialize blocked count from storage to keep it cumulative across reloads if desired
-    // For now we just track session/accumulation.
-    chrome.storage.local.get(['stats_blocked'], (res) => {
-        if (res.stats_blocked) blockedCount = res.stats_blocked;
-    });
-
-    // 1. CSS Injection (Safe)
-    if (document.head) {
-        injectDynamicStyles();
-    } else {
-        // Retry when head is ready
-        const headObserver = new MutationObserver(() => {
-            if (document.head) {
-                injectDynamicStyles();
-                headObserver.disconnect();
+            // Immediate URL Check for SPA Navigation
+            const currentPath = window.location.pathname;
+            if (this.lastPath !== currentPath) {
+                console.log("Social Unhook: Navigation detected", this.lastPath, "->", currentPath);
+                this.lastPath = currentPath;
+                this.unhideAll(); // Force clean slate
+                this.injectGlobalStyles(); // Update CSS rules
+                this.run(); // Immediate scan
+                return; // processing done for this tick
             }
+
+            // Debounce the scan for regular mutations
+            clearTimeout(this.debounceTimer);
+            this.debounceTimer = setTimeout(this.run, CONSTANTS.DEBOUNCE_MS);
         });
-        headObserver.observe(document.documentElement, { childList: true });
-    }
 
-    // 2. Performance: MutationObserver (Smart Scanning)
-    // We observe the body for changes and run the scanner.
-    // We debounce it to avoid performance hits on rapid updates.
-    let debounceTimer;
-    const observer = new MutationObserver((mutations) => {
-        if (!settings.isEnabled) return;
-
-        clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(() => {
-            runScanner();
-        }, 100); // 100ms debounce
-    });
-
-    if (document.body) {
-        observer.observe(document.body, { childList: true, subtree: true });
-    } else {
-        window.addEventListener('DOMContentLoaded', () => {
+        if (document.body) {
             observer.observe(document.body, { childList: true, subtree: true });
-        });
+        } else {
+            document.addEventListener('DOMContentLoaded', () => {
+                observer.observe(document.body, { childList: true, subtree: true });
+            });
+        }
+
+        // Scroll listener (backup)
+        let scrollTimer;
+        window.addEventListener('scroll', () => {
+            if (!this.settings.isEnabled) return;
+            clearTimeout(scrollTimer);
+            scrollTimer = setTimeout(this.run, CONSTANTS.DEBOUNCE_MS + 50);
+        }, { passive: true });
     }
 
-    // 3. Scroll Listener (Still useful for lazy loading events that MO might miss or for redundancy)
-    let scrollTimer;
-    window.addEventListener('scroll', () => {
-        if (!settings.isEnabled) return;
-        clearTimeout(scrollTimer);
-        scrollTimer = setTimeout(runScanner, 150);
-    }, { passive: true });
+    buildRegex() {
+        let keywords = [];
+        if (this.settings.blockPolitics) keywords.push(...CONSTANTS.POLITICAL_KEYWORDS);
+        if (this.settings.customKeywords) {
+            keywords.push(...this.settings.customKeywords.split(',').map(k => k.trim().toLowerCase()).filter(k => k));
+        }
 
-    // Initial run
-    runScanner();
-}
-
-function unhideAll() {
-    console.log("Social Unhook: Disabled. Unhiding all content.");
-    document.querySelectorAll('.should-unhook-hide').forEach(el => {
-        el.classList.remove('should-unhook-hide');
-        el.style.display = '';
-        el.style.removeProperty('display');
-    });
-
-    // Remove dynamic styles
-    const style = document.getElementById('should-unhook-dynamic');
-    if (style) style.textContent = '';
-
-    // Remove global class
-    if (document.body) {
-        document.body.classList.remove('fb-hide-videos');
-    }
-}
-
-function injectDynamicStyles() {
-    if (!document.head) return; // Safety check
-    let style = document.getElementById('should-unhook-dynamic');
-    if (!style) {
-        style = document.createElement('style');
-        style.id = 'should-unhook-dynamic';
-        document.head.appendChild(style);
-    }
-    updateStyles();
-}
-
-function updateStyles() {
-    if (!settings.isEnabled) return; // Don't apply styles if disabled
-
-    const style = document.getElementById('should-unhook-dynamic');
-    if (!style) return;
-
-    let css = '';
-
-    // YouTube
-    if (settings.yt_shorts) {
-        css += `
-            ytd-rich-shelf-renderer[is-shorts], 
-            ytd-reel-shelf-renderer, 
-            a[title="Shorts"],
-            ytd-mini-guide-entry-renderer[aria-label="Shorts"],
-            ytd-grid-video-renderer:has(span[overlay-style="SHORTS"]) 
-            { display: none !important; }
-        `;
-    }
-    if (settings.yt_long && (window.location.pathname === '/' || window.location.pathname === '/index')) {
-        css += `ytd-rich-item-renderer { display: none !important; }`;
-    }
-    if (settings.yt_suggested) {
-        css += `#related, #secondary, .ytp-ce-element { display: none !important; }`;
-    }
-
-    // Facebook
-    if (settings.fb_reels) {
-        css += `[aria-label="Reels"], [aria-label="Reels and short videos"] { display: none !important; }`;
-    }
-
-    style.textContent = css;
-}
-
-function runScanner() {
-    if (!settings.isEnabled) {
-        // If disabled, ensure we unhide everything once
-        // We can check a flag or just call unhideAll() safely (it's idempotent-ish)
-        // But better to rely on the message listener for the toggle event.
-        // However, if we are here via setInterval/MutationObserver and it's disabled, we just return.
-        return;
-    }
-
-    const hostname = window.location.hostname;
-
-    // Safety Check: Ensure we are on a supported domain
-    // This prevents the scanner from running if the manifest pattern is too broad or if injected manually
-    const supportedDomains = ['facebook.com', 'youtube.com', 'instagram.com', 'tiktok.com', 'twitter.com', 'x.com', 'linkedin.com'];
-    if (!supportedDomains.some(d => hostname.includes(d))) {
-        return;
-    }
-
-    if (hostname.includes('youtube.com')) scanYouTube();
-    else if (hostname.includes('facebook.com')) scanFacebook();
-    else if (hostname.includes('instagram.com')) scanInstagram();
-
-    // Run Keyword Scanner if enabled
-    if (settings.blockPolitics || settings.customKeywords) {
-        scanForKeywords();
-    }
-}
-
-function hide(element) {
-    if (!element || !settings.isEnabled) return; // Double check
-
-    // SAFETY CHECK: Never hide the main video player on YouTube Watch page
-    if (window.location.hostname.includes('youtube.com') && window.location.pathname === '/watch') {
-        // Check if this element IS the main video or CONTAINS it
-        if (element.id === 'movie_player' ||
-            element.classList.contains('html5-video-player') ||
-            element.classList.contains('html5-main-video') ||
-            element.querySelector('#movie_player') ||
-            element.querySelector('.html5-video-player') ||
-            element.querySelector('.html5-main-video')) {
-            console.log("Social Unhook: Prevented hiding main YouTube player");
+        if (keywords.length === 0) {
+            this.regex = null;
             return;
         }
+
+        // Escape regex characters
+        const escaped = keywords.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        // Sort by length desc
+        escaped.sort((a, b) => b.length - a.length);
+
+        // Word boundary simulation for mixed scripts
+        const pattern = `(?:^|\\s|[.,!?;:"'()[\\]{}|\\/<>@#$%^&*_+=~-])(${escaped.join('|')})(?=$|\\s|[.,!?;:"'()[\\]{}|\\/<>@#$%^&*_+=~-])`;
+        this.regex = new RegExp(pattern, 'i');
     }
 
-    element.style.display = 'none';
-    element.style.setProperty('display', 'none', 'important');
-    element.classList.add('should-unhook-hide');
+    injectGlobalStyles() {
+        if (!document.head) return;
 
-    // Stop videos safely
-    const videos = element.querySelectorAll('video');
-    videos.forEach(v => { v.pause(); });
-
-    // Analytics: Increment and Sync
-    blockedCount++;
-    const now = Date.now();
-    // Sync every 5 seconds max to avoid write limits
-    if (now - lastSyncTime > 5000) {
-        lastSyncTime = now;
-        chrome.storage.local.set({ stats_blocked: blockedCount });
-    }
-}
-
-// --- Keyword Scanner (Hybrid Approach: Container + TreeWalker) ---
-function scanForKeywords() {
-    let keywords = [];
-    if (settings.blockPolitics) {
-        keywords = [...POLITICAL_KEYWORDS];
-    }
-    if (settings.customKeywords) {
-        const custom = settings.customKeywords.split(',').map(k => k.trim().toLowerCase()).filter(k => k);
-        keywords = [...keywords, ...custom];
-    }
-
-    if (keywords.length === 0) return;
-
-    // 1. Container-First Scan (Efficient & Accurate for known structures)
-    const selectors = [
-        '[data-pagelet^="FeedUnit"]',
-        '[role="article"]',
-        '[aria-posinset]', // Generic Feed Item
-        'div[role="feed"] > div', // Direct child of a feed (very broad but effective)
-        'ytd-rich-item-renderer',
-        'ytd-video-renderer',
-        'ytd-grid-video-renderer',
-        'article',
-        'div[id^="job-invitation-card"]', // LinkedIn/Others
-        'div[data-testid="tweet"]' // Twitter/X
-    ];
-
-    const containers = document.querySelectorAll(selectors.join(','));
-
-    // Create a single Regex for all keywords for performance and accuracy (Whole Word Match)
-    // We escape special chars and join with |
-    // We use word boundaries \b for English, but for Bengali/Unicode we need to be careful.
-    // A robust pattern is: (^|[\s\p{P}\p{S}])(keyword)($|[\s\p{P}\p{S}]) with 'u' flag.
-    // But 'u' flag support in content scripts? Yes, modern Chrome supports it.
-
-    const escapedKeywords = keywords.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    // Sort by length (descending) to match longer phrases first
-    escapedKeywords.sort((a, b) => b.length - a.length);
-
-    // Construct Regex: Look for keyword surrounded by non-word chars or start/end of string
-    // Using a simplified boundary check that works well for mixed languages
-    const pattern = `(?:^|\\s|[.,!?;:"'()[\\]{}|\\/<>@#$%^&*_+=~-])(${escapedKeywords.join('|')})(?=$|\\s|[.,!?;:"'()[\\]{}|\\/<>@#$%^&*_+=~-])`;
-    const regex = new RegExp(pattern, 'i');
-
-    containers.forEach(container => {
-        if (isHidden(container)) return;
-
-        // Use textContent instead of innerText to catch text hidden behind "See more"
-        const text = normalizeText(container.textContent);
-
-        if (regex.test(text)) {
-            // Log which keyword matched for debugging (optional, can be removed for prod)
-            // const match = text.match(regex);
-            // console.log(`Social Unhook: Blocking container due to keyword: "${match[1]}"`);
-            hide(container);
-        }
-    });
-
-    // 2. TreeWalker Fallback (Deep Scan for missed content)
-    if (!document.body) return; // Wait for body
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let node;
-    while (node = walker.nextNode()) {
-        if (node.parentElement && isHidden(node.parentElement)) continue;
-
-        const text = normalizeText(node.nodeValue);
-        if (regex.test(text)) {
-            const container = findBestContainer(node);
-            if (container) {
-                hide(container);
-            }
-        }
-    }
-}
-
-function normalizeText(text) {
-    if (!text) return "";
-    return text.toLowerCase()
-        .replace(/[\u200B-\u200D\uFEFF]/g, ' ') // Replace zero-width with space to prevent concatenation
-        .replace(/\s+/g, ' ') // Collapse whitespace
-        .trim();
-}
-
-// Removed containsKeyword as we use Regex now
-
-function isHidden(element) {
-    if (!element) return false;
-    return element.classList.contains('should-unhook-hide') || element.style.display === 'none';
-}
-
-function findBestContainer(node) {
-    let current = node.parentElement;
-
-    // Traverse up to find a significant container
-    // Increased depth to 25 to catch high-level wrappers in complex DOMs like FB
-    for (let i = 0; i < 25; i++) {
-        if (!current || current === document.body) break;
-
-        // Facebook: The "FeedUnit" is the gold standard. 
-        if (current.getAttribute('data-pagelet') && current.getAttribute('data-pagelet').startsWith('FeedUnit')) return current;
-        if (current.getAttribute('role') === 'article') return current;
-        if (current.hasAttribute('aria-posinset')) return current; // Strong signal for feed item
-
-        // YouTube
-        if (current.tagName === 'YTD-RICH-ITEM-RENDERER') return current;
-        if (current.tagName === 'YTD-VIDEO-RENDERER') return current;
-        if (current.tagName === 'YTD-GRID-VIDEO-RENDERER') return current;
-
-        // Instagram
-        if (current.tagName === 'ARTICLE') return current;
-
-        // LinkedIn / Generic
-        if (current.classList.contains('feed-shared-update-v2')) return current;
-
-        current = current.parentElement;
-    }
-
-    // Fallback: If we didn't find a "Named" container, we use Visual Card Detection.
-    // We look for the largest "Card-like" ancestor.
-    let bestCandidate = null;
-    current = node.parentElement;
-
-    for (let i = 0; i < 15; i++) {
-        if (!current || current === document.body) break;
-
-        const style = window.getComputedStyle(current);
-
-        // Check for "Card" visual traits:
-        // 1. Has a background color (usually white or dark grey) different from body? (Hard to check diff, but existence is good)
-        // 2. Has a box-shadow (very common for cards)
-        // 3. Has a border
-        // 4. Is block display
-
-        if (style.display !== 'inline' && style.display !== 'inline-block') {
-            if (style.boxShadow !== 'none' && style.boxShadow !== '') {
-                bestCandidate = current; // Found a shadow, strong candidate
-            }
-            if (style.borderRadius !== '0px' && style.borderRadius !== '') {
-                bestCandidate = current; // Rounded corners often mean card
-            }
-            if (current.getAttribute('role') === 'article') {
-                return current; // Definitive
-            }
-            // New: Check for specific FB class patterns if possible, or just size?
-            // If it has a white background in light mode or specific dark mode bg?
-            // Too specific. Stick to shadow/border/radius.
-        }
-        current = current.parentElement;
-    }
-
-    if (bestCandidate) return bestCandidate;
-
-    // Ultimate Fallback: Hide the block parent of the text
-    current = node.parentElement;
-    while (current && window.getComputedStyle(current).display === 'inline') {
-        current = current.parentElement;
-    }
-    return current;
-}
-
-// --- Deep Scanning Logic ---
-
-function scanYouTube() {
-    // Shadow DOM Piercing not strictly needed for main layout, but good for inner elements
-
-    if (settings.yt_shorts) {
-        // Shorts Shelf
-        document.querySelectorAll('ytd-rich-shelf-renderer[is-shorts], ytd-reel-shelf-renderer').forEach(hide);
-
-        // Shorts in Grid (Harder via CSS)
-        document.querySelectorAll('ytd-thumbnail-overlay-time-status-renderer[overlay-style="SHORTS"]').forEach(overlay => {
-            const container = overlay.closest('ytd-rich-item-renderer');
-            if (container) hide(container);
-        });
-    }
-}
-
-function scanFacebook() {
-    // Facebook is extremely obfuscated. We use a multi-pronged approach.
-
-    // 1. Hide "Reels" and "Short videos" sections by text
-    // We scan ALL text nodes in the feed for keywords.
-    const keywords = [];
-    if (settings.fb_reels) keywords.push('Reels', 'Short videos', 'Reels and short videos');
-    if (settings.fb_suggested) keywords.push('Suggested for you', 'Follow', 'Suggested');
-
-    if (keywords.length > 0) {
-        // TreeWalker is efficient for text nodes
-        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-        let node;
-        while (node = walker.nextNode()) {
-            const text = node.nodeValue;
-            // Check if text matches any keyword
-            if (keywords.some(k => text.includes(k))) {
-                // Found a keyword. Now find the container to hide.
-                // We traverse up until we find a likely "Feed Unit" or "Card".
-                let current = node.parentElement;
-                let found = false;
-                for (let i = 0; i < 15; i++) { // Go up 15 levels max
-                    if (!current) break;
-                    // Check for common Facebook container markers
-                    if (current.getAttribute('data-pagelet') && current.getAttribute('data-pagelet').startsWith('FeedUnit')) {
-                        hide(current);
-                        found = true;
-                        break;
-                    }
-                    if (current.getAttribute('role') === 'article') {
-                        hide(current);
-                        found = true;
-                        break;
-                    }
-                    if (current.getAttribute('aria-label') && (current.getAttribute('aria-label').includes('Reels') || current.getAttribute('aria-label').includes('Suggested'))) {
-                        hide(current);
-                        found = true;
-                        break;
-                    }
-                    current = current.parentElement;
-                }
-                // If no specific container found, hide the direct parent of the text if it looks like a header
-                if (!found && node.parentElement.tagName.match(/H[1-6]|SPAN|DIV/)) {
-                    // Be careful not to hide too much, but for "Reels", the header is usually inside the container we want to hide.
-                    // Let's try to hide the 4th parent, which is often the card wrapper.
-                    if (node.parentElement.parentElement && node.parentElement.parentElement.parentElement && node.parentElement.parentElement.parentElement.parentElement) {
-                        // This is a guess, but better than nothing for stubborn elements.
-                        // Better: look for the nearest div with a border or shadow? Hard to detect via JS efficiently.
-                    }
-                }
-            }
-        }
-    }
-
-    // 2. Hide Videos (Feed Videos)
-    if (settings.fb_videos) {
-        // Method A: Aggressive CSS Injection for this specific page load
-        // We add a specific class to the body to trigger global video hiding if not already there
-        if (!document.body.classList.contains('fb-hide-videos')) {
-            document.body.classList.add('fb-hide-videos');
-            const style = document.createElement('style');
-            style.textContent = `
-                .fb-hide-videos [role="feed"] video, 
-                .fb-hide-videos [role="main"] video,
-                .fb-hide-videos [data-pagelet*="Feed"] video { 
-                    display: none !important; 
-                }
-            `;
+        let style = document.getElementById('su-dynamic-styles');
+        if (!style) {
+            style = document.createElement('style');
+            style.id = 'su-dynamic-styles';
             document.head.appendChild(style);
         }
 
-        // Hide Navigation Icons (Watch, Gaming, etc.)
-        const navStyle = document.createElement('style');
-        navStyle.textContent = `
-            a[href*="/watch"],
-            a[aria-label="Watch"],
-            a[aria-label="Video"],
-            a[href*="/gaming"],
-            a[aria-label="Gaming"] {
-                display: none !important;
+        let css = '';
+
+        // YouTube Styles
+        if (this.settings.yt_shorts) {
+            css += CONSTANTS.YOUTUBE.SHORTS.join(', ') + ' { display: none !important; } ';
+        }
+        if (this.settings.yt_long && (location.pathname === '/' || location.pathname === '/index')) {
+            css += `${CONSTANTS.YOUTUBE.LONG_VIDEO_FEED} { display: none !important; } `;
+        }
+        if (this.settings.yt_suggested) {
+            css += CONSTANTS.YOUTUBE.SUGGESTED.join(', ') + ' { display: none !important; } ';
+        }
+
+        // Facebook Styles
+        if (this.settings.fb_reels) css += CONSTANTS.FACEBOOK.REELS.join(', ') + ' { display: none !important; } ';
+        if (this.settings.fb_stories) css += CONSTANTS.FACEBOOK.STORIES.join(', ') + ' { display: none !important; } ';
+        if (this.settings.fb_marketplace) css += CONSTANTS.FACEBOOK.MARKETPLACE.join(', ') + ' { display: none !important; } ';
+
+        // Facebook Video Hardening
+        if (this.settings.fb_videos && window.location.hostname.includes('facebook.com')) {
+            // Add class to body to trigger complex CSS ONLY on Facebook
+            if (document.body && !document.body.classList.contains('fb-hide-videos')) {
+                document.body.classList.add('fb-hide-videos');
             }
-        `;
-        document.head.appendChild(navStyle);
+            css += CONSTANTS.FACEBOOK.VIDEO_CSS;
+        } else {
+            if (document.body) document.body.classList.remove('fb-hide-videos');
+        }
 
-        // Method B: JavaScript Removal of Post Containers
-        const videos = document.querySelectorAll('video');
-        videos.forEach(video => {
-            // Check if it's in a feed-like container
-            if (video.closest('[role="feed"]') || video.closest('[data-pagelet*="Feed"]') || video.closest('[role="main"]')) {
-                // Try to find the post container to hide the whole post
-                // We look for the "FeedUnit" or "article"
-                let post = video.closest('[data-pagelet^="FeedUnit"]');
-                if (!post) post = video.closest('[role="article"]');
-                if (!post) post = video.closest('[aria-posinset]'); // Feeds often have position indices
+        style.textContent = css;
+    }
 
-                if (post) {
-                    hide(post);
-                } else {
-                    // Fallback: Hide the video wrapper (and maybe the media container)
-                    // Go up 3-4 levels to hit the media wrapper usually
-                    let wrapper = video.parentElement;
-                    for (let i = 0; i < 4; i++) {
-                        if (wrapper) wrapper = wrapper.parentElement;
-                    }
-                    if (wrapper) hide(wrapper);
-                    hide(video); // Ensure video itself is gone
+    unhideAll() {
+        console.log("Social Unhook: Disabling...");
+        document.querySelectorAll('.should-unhook-hide').forEach(el => {
+            el.classList.remove('should-unhook-hide');
+            el.style.display = '';
+            el.style.removeProperty('display');
+        });
+        const style = document.getElementById('su-dynamic-styles');
+        if (style) style.textContent = '';
+        if (document.body) document.body.classList.remove('fb-hide-videos');
+    }
+
+    // --- Main Logic ---
+
+    run() {
+        if (!this.settings.isEnabled) return;
+
+        const hostname = window.location.hostname;
+
+        if (hostname.includes('youtube.com')) this.scanYouTube();
+        else if (hostname.includes('facebook.com')) this.scanFacebook();
+        else if (hostname.includes('instagram.com')) this.scanInstagram();
+
+        if (this.settings.adBlock) this.scanAds();
+        if (this.regex) this.scanKeywords();
+    }
+
+    hide(element) {
+        if (!element || !this.settings.isEnabled) return;
+        if (this.isHidden(element)) return;
+
+        // Safety: Don't hide main YT player
+        if (location.hostname.includes('youtube.com') && location.pathname === '/watch') {
+            if (element.id === 'movie_player' || element.querySelector('#movie_player')) return;
+            if (element.classList.contains('html5-main-video') || element.tagName === 'VIDEO') return;
+        }
+
+        element.style.setProperty('display', 'none', 'important');
+        element.classList.add('should-unhook-hide');
+
+        // Stop videos
+        const videos = element.querySelectorAll('video');
+        videos.forEach(v => v.pause());
+
+        // Stats
+        this.blockedCount++;
+        const now = Date.now();
+        if (now - this.lastSyncTime > CONSTANTS.SYNC_INTERVAL_MS) {
+            this.lastSyncTime = now;
+            chrome.storage.local.set({ stats_blocked: this.blockedCount });
+        }
+    }
+
+    isHidden(element) {
+        return element.classList.contains('should-unhook-hide') || element.style.display === 'none';
+    }
+
+    // --- Platform Specific Scanners ---
+
+    scanYouTube() {
+        if (this.settings.yt_shorts) {
+            // Grid overlays that CSS can't catch easily based on inner content
+            document.querySelectorAll('ytd-thumbnail-overlay-time-status-renderer[overlay-style="SHORTS"]').forEach(overlay => {
+                this.hide(overlay.closest('ytd-rich-item-renderer'));
+            });
+        }
+    }
+
+    scanFacebook() {
+        // 1. Text-based scanning for Sections (Reels, Suggested, Stories, Marketplace)
+        // We use keywords to find these headers or containers if CSS failed.
+        const targetKeywords = [];
+        if (this.settings.fb_reels) targetKeywords.push('Reels', 'Short videos');
+        if (this.settings.fb_suggested) targetKeywords.push('Suggested for you', 'Follow', 'Suggested');
+        if (this.settings.fb_stories) targetKeywords.push('Stories', 'Create Story');
+        if (this.settings.fb_marketplace) targetKeywords.push('Marketplace', 'Buy and Sell');
+
+        if (targetKeywords.length > 0 && document.body) {
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            let node;
+            while (node = walker.nextNode()) {
+                // Optimization: Ignore hidden subtrees
+                if (node.parentElement && this.isHidden(node.parentElement)) continue;
+
+                const text = node.nodeValue;
+                if (targetKeywords.some(k => text.includes(k))) {
+                    const container = this.findContainer(node, 'FACEBOOK');
+                    if (container) this.hide(container);
                 }
             }
+        }
+
+        // 2. JS Video Removal (Backup for CSS)
+        if (this.settings.fb_videos) {
+            document.querySelectorAll('video').forEach(video => {
+                if (this.isHidden(video)) return;
+
+                // Try to find the feed unit
+                let container = video.closest('[data-pagelet^="FeedUnit"]');
+                if (!container) container = video.closest('[role="article"]');
+                if (!container) container = video.closest('.x1yztbdb'); // Common FB class
+                if (!container) container = video.closest('[aria-posinset]');
+
+                if (container) {
+                    this.hide(container);
+                } else {
+                    // Fallback: Aggressively hide the media container
+                    // Traversing up to find the "Media" box which usually has a specific structure
+                    let wrapper = video.closest('div.x1ey2m1c'); // Often the media container
+                    if (!wrapper) wrapper = video.parentElement.parentElement; // Blind guess 2 levels up
+
+                    if (wrapper) this.hide(wrapper);
+                    this.hide(video);
+                }
+            });
+        }
+    }
+
+    scanInstagram() {
+        document.querySelectorAll(CONSTANTS.INSTAGRAM.POST_CONTAINER).forEach(article => {
+            if (this.isHidden(article)) return;
+
+            if (this.settings.ig_suggested && article.innerText.includes(CONSTANTS.INSTAGRAM.SUGGESTED_TEXT)) {
+                this.hide(article);
+            }
+            if (this.settings.ig_videos && article.querySelector('video')) {
+                this.hide(article);
+            }
         });
     }
 
-    // 3. Hide "Watch" tab or specific video views if user wants to be strict
-}
+    scanAds() {
+        const hostname = window.location.hostname;
 
-function scanInstagram() {
-    // Instagram uses <article> for posts
-    const articles = document.querySelectorAll('article');
-
-    articles.forEach(article => {
-        // Check for "Suggested for you"
-        if (settings.ig_suggested && article.innerText.includes('Suggested for you')) {
-            hide(article);
+        if (hostname.includes('youtube.com')) {
+            // Skip Button
+            const skipBtn = document.querySelector(CONSTANTS.YOUTUBE.AD_SKIP_BTN);
+            if (skipBtn) {
+                skipBtn.click();
+                console.log("Social Unhook: Auto-skipped ad");
+            }
+            // Hide Ad Containers
+            CONSTANTS.YOUTUBE.ADS.forEach(sel => {
+                document.querySelectorAll(sel).forEach(el => this.hide(el));
+            });
         }
+        else if (hostname.includes('facebook.com')) {
+            // Sponsored Posts
+            document.querySelectorAll('[role="article"], [data-pagelet^="FeedUnit"]').forEach(article => {
+                if (this.isHidden(article)) return;
 
-        // Check for Video
-        if (settings.ig_videos && article.querySelector('video')) {
-            hide(article);
+                // 1. Aria Label Check (Most reliable)
+                if (article.querySelector('a[aria-label="Sponsored"], span[aria-label="Sponsored"]')) {
+                    this.hide(article);
+                    return;
+                }
+
+                // 2. SVG/Text Check
+                const svgs = article.querySelectorAll('svg title, svg desc');
+                for (let svg of svgs) {
+                    if (svg.textContent === 'Sponsored') {
+                        this.hide(article);
+                        return;
+                    }
+                }
+
+                // 3. Link Text Check
+                const links = article.querySelectorAll('a');
+                for (let link of links) {
+                    if (link.innerText === 'Sponsored' || link.innerText === 'Bersponsor') {
+                        this.hide(article);
+                        return;
+                    }
+                }
+            });
         }
-    });
+    }
 
-    if (settings.ig_reels) {
-        document.querySelectorAll('a[href*="/reels/"]').forEach(link => {
-            // Hide the container of the link (usually a nav item or a feed item)
-            const container = link.closest('div._aabd') || link.closest('li');
-            if (container) hide(container);
+    scanKeywords() {
+        if (!this.regex || !document.body) return;
+
+        // Container-first approach for performance
+        const containers = document.querySelectorAll(CONSTANTS.FACEBOOK.FEED_UNIT_SELECTORS.join(', ') + ', ytd-rich-item-renderer, article');
+
+        containers.forEach(container => {
+            if (this.isHidden(container)) return;
+
+            // Normalize text to avoid "See more" issues or whitespace hacks
+            const text = container.textContent.toLowerCase().replace(/\s+/g, ' ');
+            if (this.regex.test(text)) {
+                this.hide(container);
+            }
         });
     }
+
+    findContainer(node, platform) {
+        let current = node.parentElement;
+        for (let i = 0; i < 20; i++) {
+            if (!current || current === document.body) return null;
+
+            if (platform === 'FACEBOOK') {
+                if (current.getAttribute('data-pagelet') && current.getAttribute('data-pagelet').startsWith('FeedUnit')) return current;
+                if (current.getAttribute('role') === 'article') return current;
+                if (current.hasAttribute('aria-posinset')) return current;
+                // Stories Tray specific
+                if (current.getAttribute('data-pagelet') === 'Stories') return current;
+            }
+
+            current = current.parentElement;
+        }
+        return null; // Fallback
+    }
 }
+
+// Instantiate and Run
+const engine = new SocialUnhookEngine();
+engine.init();
