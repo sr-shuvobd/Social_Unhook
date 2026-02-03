@@ -1,0 +1,29 @@
+/* General Video Hiding */
+.should-unhook-hide {
+   display: none !important;
+   visibility: hidden !important;
+   height: 0 !important;
+   width: 0 !important;
+   opacity: 0 !important;
+   pointer-events: none !important;
+}
+
+/* YouTube Shorts */
+ytd-rich-shelf-renderer[is-shorts],
+ytd-reel-shelf-renderer,
+ytd-mini-guide-entry-renderer[aria-label="Shorts"],
+a[title="Shorts"] {
+   display: none !important;
+}
+
+/* Facebook Reels */
+div[aria-label="Reels"],
+div[aria-label="Reels and short videos"],
+div[data-pagelet*="Reels"] {
+   display: none !important;
+}
+
+/* Instagram Reels */
+a[href*="/reels/"] {
+   display: none !important;
+}
